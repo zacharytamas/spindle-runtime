@@ -66,7 +66,23 @@ const sandbox = Effect.fn(function* (declared: object) {
     yield* fs.makeDirectory(`${home}/.config/spindle`, { recursive: true })
     yield* fs.writeFileString(config, text)
   })
-  return { fs, home, source, config, add, addWith, configure, key: `${home}/.local/state/spindle/mcp.key` }
+  // Stands in for npm: records the spec it was asked for, runs a step, then copies the packages into the project.
+  const fakeNpm = Effect.fnUntraced(function* (step = "", packages: readonly string[] = [NAME]) {
+    const path = yield* Config.String("PATH")
+    const copies = packages.map((name) => `cp -R "${home}/${name === NAME ? "source" : name}" "node_modules/${name}"`)
+    const script = [
+      "#!/bin/sh",
+      `echo "$2" >> "${home}/asked"`,
+      step,
+      "rm -rf node_modules",
+      "mkdir node_modules",
+      ...copies,
+    ]
+    yield* fs.makeDirectory(`${home}/bin`, { recursive: true })
+    yield* fs.writeFileString(`${home}/bin/npm`, `${script.join("\n")}\n`, { mode: 0o755 })
+    return { PATH: `${home}/bin:${path}` }
+  })
+  return { fs, home, source, config, add, addWith, configure, fakeNpm, key: `${home}/.local/state/spindle/mcp.key` }
 })
 
 describe("spindle add", () => {
@@ -245,5 +261,143 @@ completion = "interactive"
         }
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     30_000,
+  )
+
+  it.live(
+    "refuses an update that breaks a tool registered from the installed version",
+    () =>
+      Effect.gen(function* () {
+        const { fs, source, config, add } = yield* sandbox({ tools: TOOLS })
+        const first = yield* add(...ENDPOINT)
+        expect(first.code, first.err).toBe(0)
+        const before = yield* fs.readFileString(config)
+
+        const manifest = yield* fs.readFileString(`${source}/package.json`)
+        yield* fs.writeFileString(
+          `${source}/package.json`,
+          manifest
+            .replace('"entryAgents":["planner"]', '"entryAgents":["designer"]')
+            .replace('"plan_upgrade":{"agent":"planner"', '"design":{"agent":"designer"'),
+        )
+        yield* fs.writeFileString(
+          `${source}/index.js`,
+          ENTRY.replace('planner: load({\n    name: "planner"', 'designer: load({\n    name: "designer"').replace(
+            'entryAgents: ["planner"]',
+            'entryAgents: ["designer"]',
+          ),
+        )
+        for (const args of [[], ["--alias", "other"]]) {
+          const refused = yield* add(...args)
+          expect(refused).toMatchObject({
+            code: 1,
+            err: expect.stringContaining("does not work with tools.plan_upgrade"),
+          })
+          expect(refused.out).not.toContain("Installing")
+        }
+        expect(yield* fs.readFileString(config)).toBe(before)
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    120_000,
+  )
+
+  it.live(
+    "keeps rejected connection values out of its errors",
+    () =>
+      Effect.gen(function* () {
+        const { fs, config, add } = yield* sandbox({ tools: TOOLS })
+        for (const connection of [
+          ["--base-url", "https://gateway.example.com/v1?key=hunter2"],
+          ["--base-url", "https://gateway.example.com/v1", "--api-key-env", "sk-hunter2"],
+        ]) {
+          const refused = yield* add(...connection)
+          expect(refused).toMatchObject({ code: 1, err: expect.stringContaining("Spindle changed nothing") })
+          expect(refused.out + refused.err).not.toContain("hunter2")
+        }
+        expect(yield* fs.exists(config)).toBe(false)
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    90_000,
+  )
+
+  it.live(
+    "registers an alias that is also the name of an object's prototype",
+    () =>
+      Effect.gen(function* () {
+        const { fs, config, add } = yield* sandbox({ tools: TOOLS })
+        const added = yield* add(...ENDPOINT, "--alias", "__proto__")
+        expect(added.code, added.err).toBe(0)
+        expect(yield* fs.readFileString(config)).toContain("[tools.__proto__]")
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    60_000,
+  )
+
+  it.live(
+    "installs the version it checked, even if the tag moves in between",
+    () =>
+      Effect.gen(function* () {
+        const { fs, home, fakeNpm } = yield* sandbox({ tools: TOOLS })
+        const env = { HOME: home, XDG_CONFIG_HOME: "", SPINDLE_CONFIG: "", ...(yield* fakeNpm()) }
+        const child = yield* spindle(home, ["add", NAME, ...ENDPOINT], { cwd: home, env })
+        expect(yield* child.exit, child.err.join("\n")).toBe(0)
+        expect(yield* fs.readFileString(`${home}/asked`)).toBe(`${NAME}@latest\n${NAME}@1.0.0\n`)
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    30_000,
+  )
+
+  it.live(
+    "does not add to an operator file that changed while it was installing",
+    () =>
+      Effect.gen(function* () {
+        const { fs, home, config, addWith, configure, fakeNpm } = yield* sandbox({ tools: TOOLS })
+        yield* configure("# mine\n")
+        // The second install is the one into the live project.
+        const env = yield* fakeNpm(`[ "$(wc -l < "${home}/asked")" -eq 2 ] && echo "# theirs" >> "${config}"`)
+        expect(yield* addWith(env, ...ENDPOINT)).toMatchObject({
+          code: 1,
+          err: expect.stringContaining("changed while Spindle was installing"),
+        })
+        expect(yield* fs.readFileString(config)).toBe("# mine\n# theirs\n")
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    30_000,
+  )
+
+  it.live(
+    "routes the models of a dependency only when the package uses its agents",
+    () =>
+      Effect.gen(function* () {
+        const helper = "standardagent-helper"
+        const { fs, home, source, addWith, fakeNpm } = yield* sandbox({ tools: TOOLS })
+        const manifest = yield* fs.readFileString(`${source}/package.json`)
+        yield* fs.makeDirectory(`${home}/${helper}`)
+        yield* fs.writeFileString(`${home}/${helper}/package.json`, manifest.replaceAll(NAME, helper))
+        yield* fs.writeFileString(
+          `${home}/${helper}/index.js`,
+          ENTRY.replaceAll(NAME, helper).replace('model: "plan-1"', 'model: "help-1"'),
+        )
+        const env = yield* fakeNpm("", [NAME, helper])
+
+        const unused = yield* addWith(env, ...ENDPOINT, "--dry-run")
+        expect(unused.code, unused.err).toBe(0)
+        expect(unused.out).toContain('model = "plan-1"')
+        expect(unused.out).not.toContain("help-1")
+
+        const delegating = `sideA: { subagents: [{ agent: "${helper}/planner" }], prompt`
+        yield* fs.writeFileString(`${source}/index.js`, ENTRY.replace("sideA: { prompt", delegating))
+        const used = yield* addWith(env, ...ENDPOINT, "--dry-run")
+        expect(used.code, used.err).toBe(0)
+        expect(used.out).toContain('model = "help-1"')
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    60_000,
+  )
+
+  it.live(
+    "names the default operator file in the client settings when SPINDLE_CONFIG selected it",
+    () =>
+      Effect.gen(function* () {
+        const { home, config, addWith, configure } = yield* sandbox({ tools: TOOLS })
+        yield* configure("")
+        const added = yield* addWith({ SPINDLE_CONFIG: config, XDG_CONFIG_HOME: `${home}/xdg` }, ...ENDPOINT)
+        expect(added.code, added.err).toBe(0)
+        expect(added.out).toContain(`-e SPINDLE_CONFIG=${config}`)
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    60_000,
   )
 })

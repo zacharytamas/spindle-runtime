@@ -3,10 +3,11 @@ import { Base64 } from "effect/encoding"
 import { stringify } from "smol-toml"
 import { chooseConnection } from "#runtime/cli/add-connection-handler.ts"
 import type { ChosenConnection, ConnectionFlags } from "#runtime/cli/add-connection-handler.ts"
+import { modelsOf } from "#runtime/cli/add-models-handler.ts"
+import type { RoutedModel } from "#runtime/cli/add-models-handler.ts"
 import { commandErrors, note } from "#runtime/cli/flags.ts"
 import { commandRegistry } from "#runtime/cli/shared.ts"
 import { installPackage } from "#runtime/cli/validate-package.ts"
-import { isDeclaredModel } from "#runtime/execution/turn.ts"
 import { describeTool } from "#runtime/invocation/describe.ts"
 import { answerName } from "#runtime/invocation/interactive-result.ts"
 import { checkSessionDirectory } from "#runtime/invocation/session-store.ts"
@@ -15,9 +16,9 @@ import type { OperatorFile } from "#runtime/operator/config.ts"
 import { isTable } from "#runtime/operator/table.ts"
 import { toolsOf } from "#runtime/operator/tools.ts"
 import type { ToolRegistration } from "#runtime/operator/tools.ts"
-import { builtinName, routeKey } from "#runtime/providers/connection.ts"
 import type { SourceProvider } from "#runtime/providers/connection.ts"
-import type { Route, Routes } from "#runtime/providers/routes.ts"
+import type { Routes } from "#runtime/providers/routes.ts"
+import type { Package } from "#runtime/registry/definition.ts"
 import { Registry } from "#runtime/registry/service.ts"
 import { validate } from "#runtime/registry/validate.ts"
 import { fileKey } from "#runtime/store/sealed.ts"
@@ -31,6 +32,8 @@ interface AddFlags extends ConnectionFlags {
 
 // A registry name with an optional version, tag or npm source after @. The name also becomes a directory.
 const SPEC = /^(?<name>(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*)(?:@.+)?$/u
+// npm reads these sources from somewhere other than its registry.
+const OTHER_SOURCE = /[:/\\]|\.(?:tgz|tar|tar\.gz)$/iu
 const LOAD_SECONDS = 30
 const SESSION_TTL = "86400"
 // A little above Spindle's own 900 seconds, so a call that runs out of time returns Spindle's error.
@@ -54,12 +57,12 @@ const install = Effect.fnUntraced(function* (root: string, spec: string) {
 })
 
 // The package's own spindle.tools table holds the fields of an operator registration, apart from project.
-const declaredTools = Effect.fnUntraced(function* (root: string, name: string, alias: Option.Option<string>) {
-  const { packages } = yield* Registry
-  const found = packages.find((item) => item.manifest.name === name)
-  if (found === undefined) {
-    return yield* Effect.fail(`${name} is not a Standard Agent package.`)
-  }
+const declaredTools = Effect.fnUntraced(function* (
+  root: string,
+  name: string,
+  found: Package,
+  alias: Option.Option<string>,
+) {
   const { spindle } = found.manifest
   const tools = isTable(spindle) && isTable(spindle.tools) ? Object.entries(spindle.tools) : []
   if (tools.length === 0) {
@@ -70,40 +73,51 @@ const declaredTools = Effect.fnUntraced(function* (root: string, name: string, a
   if (Option.isSome(alias) && tools.length > 1) {
     return yield* Effect.fail(`${name} declares ${tools.length} tools, so --alias cannot name them.`)
   }
-  const table: Record<string, unknown> = {}
+  const table = new Map<string, unknown>()
   for (const [own, raw] of tools) {
     if (!isTable(raw) || typeof raw.agent !== "string" || !found.entryAgents.includes(raw.agent)) {
       return yield* Effect.fail(`${name} must name one of its entry agents in spindle.tools.${own}.agent.`)
     }
     const agent = `${found.signature.packageId}/${raw.agent}`
-    table[Option.getOrElse(alias, () => own)] = { ...raw, project: root, agent }
+    table.set(
+      Option.getOrElse(alias, () => own),
+      { ...raw, project: root, agent },
+    )
   }
-  return yield* toolsOf(yield* Path.Path, table).pipe(
+  return yield* toolsOf(yield* Path.Path, Object.fromEntries(table)).pipe(
     Effect.mapError((reason) => `${name} declares an invalid tool. ${reason}`),
   )
 })
 
-const inspect = (root: string, name: string, alias: Option.Option<string>) =>
+const inspect = (
+  root: string,
+  name: string,
+  alias: Option.Option<string>,
+  registered: ReadonlyMap<string, ToolRegistration>,
+) =>
   Effect.gen(function* () {
     const { issues } = yield* validate
     const broken = issues.find((item) => item.severity === "error")
     if (broken) {
       return yield* Effect.fail(`${name} does not load. ${broken.message}`)
     }
-    const tools = yield* declaredTools(root, name, alias)
+    const found = (yield* Registry).packages.find((item) => item.manifest.name === name)
+    if (found === undefined) {
+      return yield* Effect.fail(`${name} is not a Standard Agent package.`)
+    }
+    const tools = yield* declaredTools(root, name, found, alias)
     for (const [own, tool] of tools) {
       yield* describeTool(own, tool)
     }
-    const models = new Map<string, Pick<Route, "provider" | "model">>()
-    for (const definition of (yield* Registry).definitions) {
-      if (isDeclaredModel(definition) && typeof definition.value.model === "string") {
-        const provider = builtinName(definition.value.provider)
-        if (provider !== undefined) {
-          models.set(routeKey(provider, definition.value.model), { provider, model: definition.value.model })
-        }
-      }
+    for (const [own, tool] of registered) {
+      yield* describeTool(own, { ...tool, project: root }).pipe(
+        Effect.mapError(
+          ({ message }) =>
+            `This version does not work with tools.${own} in your operator file, so Spindle did not install it. ${message}. Remove that table and run this again to use this version.`,
+        ),
+      )
     }
-    return { tools, models }
+    return { tools, models: yield* modelsOf(found), version: found.manifest.version }
   }).pipe(Effect.provide(commandRegistry(root, LOAD_SECONDS)))
 
 const sameTarget = (a: ToolRegistration, b: ToolRegistration) =>
@@ -114,7 +128,7 @@ const sameTarget = (a: ToolRegistration, b: ToolRegistration) =>
   a.completion === b.completion
 
 const newTools = Effect.fnUntraced(function* (operator: OperatorFile, tools: ReadonlyMap<string, ToolRegistration>) {
-  const added: Record<string, Record<string, string>> = {}
+  const added = new Map<string, Record<string, string>>()
   for (const [alias, tool] of tools) {
     if (alias === answerName) {
       return yield* Effect.fail(`Spindle uses the name ${answerName} itself. Pass another --alias.`)
@@ -122,14 +136,14 @@ const newTools = Effect.fnUntraced(function* (operator: OperatorFile, tools: Rea
     const existing = operator.tools.get(alias)
     if (existing === undefined) {
       const { project, agent, description, configId, input, completion } = tool
-      added[alias] = {
+      added.set(alias, {
         project,
         agent,
         ...(description !== undefined && { description }),
         ...(configId !== undefined && { config_id: configId }),
         input,
         completion,
-      }
+      })
     } else if (existing.project === tool.project && !sameTarget(existing, tool)) {
       return yield* Effect.fail(
         `This version registers ${alias} differently from ${operator.file}, so Spindle did not install it. Remove the tools.${alias} table and run this again to use it.`,
@@ -140,12 +154,12 @@ const newTools = Effect.fnUntraced(function* (operator: OperatorFile, tools: Rea
       )
     }
   }
-  return added
+  return Object.fromEntries(added)
 })
 
 const newRoutes = Effect.fnUntraced(function* (
   operator: OperatorFile,
-  models: ReadonlyMap<string, Pick<Route, "provider" | "model">>,
+  models: ReadonlyMap<string, RoutedModel>,
   flags: ConnectionFlags,
 ) {
   const missing = [...models].filter(([key]) => !operator.routes.has(key)).map(([, model]) => model)
@@ -185,6 +199,28 @@ const separator = (text: string) => {
   }
   return text.endsWith("\n") ? "\n" : "\n\n"
 }
+
+// Check the whole file before writing any of it. The error leaves out the block, which may hold a pasted secret.
+const extended = (text: string, block: string, file: string) =>
+  parseOperatorConfig(block === "" ? text : `${text}${separator(text)}${block}\n`, file).pipe(
+    Effect.mapError(
+      (error) =>
+        `${typeof error === "string" ? error : error.message}. Spindle changed nothing in that file. If it sets providers, routes or tools inline, write them as tables first.`,
+    ),
+  )
+
+// Another command or an editor may have written the file during the install, and a repeated table would break it.
+const append = Effect.fnUntraced(function* (file: string, text: string, block: string) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  if ((yield* readOperatorFile).text !== text) {
+    return yield* Effect.fail(
+      `${file} changed while Spindle was installing, so Spindle added nothing to it. Run the same command again.`,
+    )
+  }
+  yield* fs.makeDirectory(path.dirname(file), { recursive: true, mode: 0o700 })
+  yield* fs.writeFileString(file, `${separator(text)}${block}\n`, { flag: "a", mode: 0o600 })
+})
 
 const prepareSessions = Effect.fnUntraced(function* (sessions: string, keyFile: string) {
   const fs = yield* FileSystem.FileSystem
@@ -266,18 +302,15 @@ export const addPackage = (flags: AddFlags) =>
     yield* Console.log(`Checking ${flags.spec}`)
     yield* install(trial, spec)
 
-    const { tools: inspected, models } = yield* inspect(trial, name, flags.alias)
+    const registered = new Map([...operator.tools].filter(([, tool]) => path.resolve(tool.project) === project))
+    const { tools: inspected, models, version } = yield* inspect(trial, name, flags.alias, registered)
+    // A tag or range can move before the second install, so ask for the version that was checked.
+    const checked =
+      typeof version === "string" && !OTHER_SOURCE.test(spec.slice(name.length + 1)) ? `${name}@${version}` : spec
     const tools = new Map([...inspected].map(([alias, tool]) => [alias, { ...tool, project }]))
     const added = yield* newTools(operator, tools)
     const block = additions({ ...(yield* newRoutes(operator, models, flags)), tools: added })
-    const next = block === "" ? operator.text : `${operator.text}${separator(operator.text)}${block}\n`
-    // Check the whole file before writing any of it. An inline tools or routes value cannot be appended to.
-    const config = yield* parseOperatorConfig(next, file).pipe(
-      Effect.mapError(
-        (error) =>
-          `${typeof error === "string" ? error : error.message}. Spindle changed nothing in that file. It tried to add:\n\n${block}`,
-      ),
-    )
+    const config = yield* extended(operator.text, block, file)
 
     const state = path.join(home, ".local", "state", "spindle")
     const sessions = path.join(state, "sessions")
@@ -285,7 +318,7 @@ export const addPackage = (flags: AddFlags) =>
     const converses = someIndex([...config.tools.values()], (tool) => tool.completion === "interactive")
 
     if (flags.dryRun) {
-      yield* Console.log(`Would install ${flags.spec} in ${project}`)
+      yield* Console.log(`Would install ${checked} in ${project}`)
       if (converses) {
         yield* Console.log(
           `Would keep conversations in ${sessions} and their key in ${keyFile}, creating what is missing`,
@@ -294,8 +327,8 @@ export const addPackage = (flags: AddFlags) =>
       yield* Console.log(block === "" ? `Would leave ${file} as it is` : `Would add to ${file}:\n\n${block}`)
       return
     }
-    yield* Console.log(`Installing ${flags.spec} in ${project}`)
-    yield* install(project, spec)
+    yield* Console.log(`Installing ${checked} in ${project}`)
+    yield* install(project, checked)
     if (converses) {
       yield* prepareSessions(sessions, keyFile)
       yield* Console.log(`Conversations are kept in ${sessions}. Back up their key, ${keyFile}.`)
@@ -303,15 +336,16 @@ export const addPackage = (flags: AddFlags) =>
     if (block === "") {
       yield* Console.log(`${file} already has everything it needs`)
     } else {
-      yield* fs.makeDirectory(path.dirname(file), { recursive: true, mode: 0o700 })
-      yield* fs.writeFileString(file, `${separator(operator.text)}${block}\n`, { flag: "a", mode: 0o600 })
+      yield* append(file, operator.text, block)
       yield* Console.log(`Added to ${file}:\n\n${block}`)
     }
+    // A client may not pass on the variable that led here, such as XDG_CONFIG_HOME.
+    const usual =
+      file === path.join(home, ".config", "spindle", "config.toml") && (yield* env("SPINDLE_CONFIG")) === undefined
     yield* printClients(
       {
         ...(converses && { SPINDLE_ENCRYPTION_KEY_FILE: keyFile }),
-        // A client may not pass on the variable that led here, such as XDG_CONFIG_HOME.
-        ...(file !== path.join(home, ".config", "spindle", "config.toml") && { SPINDLE_CONFIG: file }),
+        ...(!usual && { SPINDLE_CONFIG: file }),
       },
       converses ? ["--sessions-dir", sessions, "--session-ttl", SESSION_TTL] : [],
       keyNames(config.routes),
