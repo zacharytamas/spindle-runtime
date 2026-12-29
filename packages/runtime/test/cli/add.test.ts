@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, FileSystem } from "effect"
+import { Config, Effect, FileSystem } from "effect"
 import { PlatformLive } from "#platform"
 import { spindle } from "#runtime/test/cli/processes.ts"
 
@@ -165,5 +165,30 @@ completion = "interactive"
         })
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     90_000,
+  )
+
+  it.live(
+    "asks npm for the latest version unless the operator names one, so adding again updates",
+    () =>
+      Effect.gen(function* () {
+        const { fs, home } = yield* sandbox({ tools: TOOLS })
+        const path = yield* Config.String("PATH")
+        // Stands in for npm: prints its arguments and fails.
+        yield* fs.makeDirectory(`${home}/bin`)
+        yield* fs.writeFileString(`${home}/bin/npm`, '#!/bin/sh\necho "asked for $2" >&2\nexit 1\n', { mode: 0o755 })
+        for (const [spec, asked] of [
+          [NAME, `${NAME}@latest`],
+          [`@acme/${NAME}`, `@acme/${NAME}@latest`],
+          [`${NAME}@1.2.3`, `${NAME}@1.2.3`],
+        ] as const) {
+          const child = yield* spindle(home, ["add", spec, "--dry-run"], {
+            cwd: home,
+            env: { HOME: home, XDG_CONFIG_HOME: "", SPINDLE_CONFIG: "", PATH: `${home}/bin:${path}` },
+          })
+          expect(yield* child.exit).toBe(1)
+          expect(child.err.join("\n")).toMatch(new RegExp(`asked for ${asked}$`, "mu"))
+        }
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    30_000,
   )
 })

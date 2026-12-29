@@ -257,7 +257,8 @@ export const addPackage = (flags: AddFlags) =>
     const project = path.join(home, ".local", "share", "spindle", ...name.split("/"))
     const root = flags.dryRun ? yield* fs.makeTempDirectoryScoped({ prefix: "spindle-add-" }) : project
     yield* Console.log(flags.dryRun ? `Inspecting ${flags.spec}` : `Installing ${flags.spec} in ${project}`)
-    yield* install(root, flags.spec)
+    // npm keeps an installed version that satisfies a bare name, so ask for the newest one.
+    yield* install(root, flags.spec === name ? `${name}@latest` : flags.spec)
 
     const { tools: inspected, models } = yield* inspect(root, name, flags.alias)
     const tools = new Map([...inspected].map(([alias, tool]) => [alias, { ...tool, project }]))
