@@ -60,7 +60,7 @@ Because `request_changes` accepts a standing finding of any severity, an unjusti
 
 ## Set up over MCP
 
-The reviewer requires Git `2.31` or later and `spindle mcp` configured for interactive tools.
+The reviewer requires Git `2.31` or later, Node `22.19.0` or later, and `spindle mcp` configured for interactive tools.
 
 1. Install the reviewer with Spindle in a project directory of its own. Spindle loads a project from its `agents/` folder, so create an empty one.
 
@@ -92,7 +92,7 @@ input = "structured"
 completion = "interactive"
 ```
 
-To run the reviewer from a checkout of the Spindle repository instead, set `project` to its `packages/code-reviewer` directory and `agent` to `code_reviewer`.
+To run the reviewer from a checkout of the Spindle repository instead, set `project` to its `packages/code-reviewer` directory and `agent` to `code_reviewer`. The <a href={`${REPO_URL}/blob/main/packages/code-reviewer/README.md#run-from-a-checkout`}>reviewer README</a> covers the build and the client command.
 
 3. Create a private `0700` session directory and a 32-byte base64 encryption key once, storing the key outside the session directory and using the same key across restarts:
 
@@ -101,14 +101,14 @@ state="$HOME/.local/state/spindle"
 (umask 077 && mkdir -p "$state/sessions" && set -C && openssl rand -base64 32 > "$state/mcp.key")
 ```
 
-4. Point your MCP client at `spindle mcp` with `--sessions-dir`, `--session-ttl`, and `SPINDLE_ENCRYPTION_KEY_FILE` (or `SPINDLE_ENCRYPTION_KEY`) set in the server environment. With an interactive tool registered, Spindle also exposes `spindle_answer` so your coding agent can return answers when the reviewer replies with `needs_input`.
+4. Point your MCP client at `spindle mcp` with `--sessions-dir`, `--session-ttl`, and `SPINDLE_ENCRYPTION_KEY_FILE` (or `SPINDLE_ENCRYPTION_KEY`) set in the server environment. With an interactive tool registered, Spindle also exposes `spindle_answer` so your coding agent can return answers when the reviewer replies with `needs_input`. `command` is the absolute path of the `spindle` installed in step 1. Export `WORK_LLM_API_KEY` in the shell that starts your client. Codex forwards it only when `env_vars` names it, and stops waiting for a tool after 60 seconds unless `tool_timeout_sec` is higher.
 
 <Tabs syncKey="mcp-clients">
   <TabItem label="Codex">
 
 ```toml
 [mcp_servers.spindle]
-command = "spindle"
+command = "/home/you/.local/share/spindle/code-reviewer/node_modules/.bin/spindle"
 args = [
   "mcp",
   "--workspace", "/work/app",
@@ -116,6 +116,8 @@ args = [
   "--session-ttl", "86400",
 ]
 env = { SPINDLE_ENCRYPTION_KEY_FILE = "/home/you/.local/state/spindle/mcp.key" }
+env_vars = ["WORK_LLM_API_KEY"]
+tool_timeout_sec = 930
 ```
 
   </TabItem>
@@ -125,7 +127,7 @@ env = { SPINDLE_ENCRYPTION_KEY_FILE = "/home/you/.local/state/spindle/mcp.key" }
 {
   "mcpServers": {
     "spindle": {
-      "command": "spindle",
+      "command": "/home/you/.local/share/spindle/code-reviewer/node_modules/.bin/spindle",
       "args": [
         "mcp",
         "--workspace",
