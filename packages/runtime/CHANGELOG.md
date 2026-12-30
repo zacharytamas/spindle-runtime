@@ -1,5 +1,13 @@
 # spindle-runtime
 
+## 0.5.1
+
+### Patch Changes
+
+- 03b884f: `state.writeFile` now refuses a transferred `ArrayBuffer`, or a view of one, with `InvalidArguments` instead of an untyped `TypeError`.
+- 03b884f: Stop an open file stream when its file moves, even if the file, or another copy of its bytes, is back at the same path by the next read. This covers `state.readFileStream` and the file download route. The first open of a database adds one column to its `files` table.
+- 2c2b4e6: Work around a Node 24 bug that could end the Spindle process with `SIGSEGV` or `SIGTRAP` while it generated types or ran sandboxed code. Spindle now turns off V8's WebAssembly code cleanup on Node 24. Other Node versions and Bun are unchanged.
+
 ## 0.5.0
 
 ### Minor Changes
