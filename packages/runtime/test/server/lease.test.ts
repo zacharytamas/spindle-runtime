@@ -91,10 +91,10 @@ describe("server lease admission", () => {
               Effect.provide(Layer.fresh(SqliteLive({ filename: f.db, disableWAL: true }))),
             )
           yield* raw("PRAGMA journal_mode = DELETE")
-          // The file one behind holds 0035's schema, so the open would run 0036 on it.
+          // The file one behind holds 0036's schema, so the open would run 0037 on it.
           if (behind) {
-            yield* raw("DELETE FROM spindle_schema_migrations WHERE migration_id = 36")
-            yield* raw("ALTER TABLE invocation_rounds DROP COLUMN owner_started")
+            yield* raw("DELETE FROM spindle_schema_migrations WHERE migration_id = 37")
+            yield* raw("ALTER TABLE files DROP COLUMN move_id")
           }
           yield* raw("UPDATE binding SET project_root = NULL")
           // The test process is alive, so its holder row is another live process's work.
@@ -258,7 +258,7 @@ describe("server lease admission", () => {
           expect(yield* sql`SELECT project_root FROM binding`).toEqual([{ project_root: "/project/a" }])
           expect(yield* sql`SELECT id FROM holders ORDER BY id`).toEqual([{ id: "srv-1" }])
           expect(yield* sql`SELECT holder_id FROM server_lease`).toEqual([{ holder_id: "srv-1" }])
-          expect(yield* sql`SELECT COUNT(*) AS count FROM spindle_schema_migrations`).toEqual([{ count: 36 }])
+          expect(yield* sql`SELECT COUNT(*) AS count FROM spindle_schema_migrations`).toEqual([{ count: 37 }])
           expect(lease.localHolders.has("srv-1")).toBe(true)
           expect.assert(releaseLease)
           yield* releaseLease
@@ -301,7 +301,7 @@ describe("server lease admission", () => {
               ),
             )
             expect(state).toEqual({
-              migrations: [{ count: 36 }],
+              migrations: [{ count: 37 }],
               holders: [{ id: "srv-wal" }],
               leases: [{ holder_id: "srv-wal" }],
               binding: [{ project_root: "/project/a" }],

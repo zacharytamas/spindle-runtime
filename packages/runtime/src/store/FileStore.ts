@@ -96,6 +96,7 @@ const rootRow = (createdAt: number): FileRow => ({
   height: null,
   created_at: createdAt,
   updated_at: createdAt,
+  move_id: null,
 })
 
 const directoryRow = (threadId: string, path: FilePath, now: number) => ({
@@ -447,11 +448,12 @@ const mover =
         )
       }
       yield* ensureParents(threadId, destination, yield* nowMicros)
+      const moveId = crypto.randomUUID()
       yield* sql`UPDATE files SET path = ${destination} || substr(path, length(${source}) + 1),
-          parent = ${destination} || substr(parent, length(${source}) + 1)
+          parent = ${destination} || substr(parent, length(${source}) + 1), move_id = ${moveId}
         WHERE ${below}`
       const [record] = yield* sql<FileRow>`UPDATE files
-        SET path = ${destination}, parent = ${parent(destination)}, name = ${name(destination)}
+        SET path = ${destination}, parent = ${parent(destination)}, name = ${name(destination)}, move_id = ${moveId}
         WHERE thread_id = ${threadId} AND path = ${source} RETURNING ${sql.literal(fileColumns)}`
       if (record === undefined) {
         return yield* Effect.die("The moved file returned no row")
@@ -765,22 +767,32 @@ const fileStreams = ({ sql, readable, entry }: FileQueries) => ({
         }
         return Effect.succeed({
           contentId: row.content_id,
+          moveId: row.move_id,
           totalChunks: chunkCount(row.size),
           mimeType: text(row.mime_type),
         })
       }),
     ),
 
-  readChunk: (threadId: string, path: FilePath, contentId: string, index: number, origin: WriteOrigin) =>
+  // A move keeps the content id and copies share it, so the move id tells the opened row from one moved here since.
+  readChunk: (
+    threadId: string,
+    path: FilePath,
+    opened: { readonly contentId: string; readonly moveId: string | null },
+    index: number,
+    origin: WriteOrigin,
+  ) =>
     readable(
       threadId,
       origin,
       Effect.gen(function* () {
-        const [current] = yield* sql<{ content_id: string | null }>`SELECT content_id FROM files
-          WHERE thread_id = ${threadId} AND path = ${path}`
+        const [current] = yield* sql<{
+          content_id: string | null
+          move_id: string | null
+        }>`SELECT content_id, move_id FROM files WHERE thread_id = ${threadId} AND path = ${path}`
         const [chunk] = yield* sql<{ data: Uint8Array }>`SELECT data FROM file_chunks
-          WHERE content_id = ${contentId} AND idx = ${index}`
-        if (current?.content_id !== contentId || chunk === undefined) {
+          WHERE content_id = ${opened.contentId} AND idx = ${index}`
+        if (current?.content_id !== opened.contentId || current.move_id !== opened.moveId || chunk === undefined) {
           return yield* refuse(path, "changed while it was being read")
         }
         return chunk.data

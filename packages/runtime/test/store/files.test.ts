@@ -4,6 +4,7 @@ import type { Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import * as Statement from "effect/sql/Statement"
 import { TestClock } from "effect/testing"
+import { copyFile, ensureAttachmentsDir } from "#runtime/store/copies.ts"
 import { name, parent, parseFilePath } from "#runtime/store/file-path.ts"
 import { FileStore } from "#runtime/store/FileStore.ts"
 import { external } from "#runtime/store/model.ts"
@@ -185,6 +186,39 @@ describe("Thread file transactions", () => {
         }),
     )
   }
+
+  // Two crossings of one file make two rows with one content id, so the content id alone cannot tell them apart.
+  it.effect("rule 10: a second copy of the same content moved into the path invalidates a stream", () =>
+    inStore(function* () {
+      const sql = yield* SqlClient
+      const files = yield* FileStore
+      const { id } = yield* newThread()
+      const source = parseFilePath("/source")
+      yield* files.writeFile(id, source, Uint8Array.of(1), mime, undefined, external)
+      yield* ensureAttachmentsDir(sql, id, 1)
+      const copy = Effect.gen(function* () {
+        const row = yield* copyFile(
+          sql,
+          { threadId: id, path: source },
+          { threadId: id, mimeType: mime, metadata: "{}" },
+          1,
+        )
+        expect.assert(row !== undefined)
+        return parseFilePath(row.path)
+      })
+      const [first, second] = [yield* copy, yield* copy]
+      yield* files.moveFile(id, first, path, external)
+      const stream = yield* files.openStream(id, path, external)
+      expect.assert(stream !== null)
+      expect(yield* files.readChunk(id, path, stream, 0, external)).toEqual(Uint8Array.of(1))
+      yield* files.unlinkFile(id, path, external)
+      yield* files.moveFile(id, second, path, external)
+      expect(yield* Effect.flip(files.readChunk(id, path, stream, 0, external))).toMatchObject({
+        _tag: "FileRefused",
+        reason: "changed while it was being read",
+      })
+    }),
+  )
 })
 
 // Acquire both connections before taking the lock: opening a store also runs migrations.

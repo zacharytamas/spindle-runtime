@@ -44,6 +44,7 @@ import skills from "#runtime/store/migrations/0033_skills.ts"
 import invocationRounds from "#runtime/store/migrations/0034_invocation_rounds.ts"
 import { sealRequests } from "#runtime/store/migrations/0035_sealed_requests.ts"
 import roundOwnerStarted from "#runtime/store/migrations/0036_round_owner_started.ts"
+import fileMoves from "#runtime/store/migrations/0037_file_moves.ts"
 import { makeModelCallStore, ModelCallStore } from "#runtime/store/ModelCallStore.ts"
 import { makeRunStore, RunStore } from "#runtime/store/RunStore.ts"
 import { bindProject, checkBinding, checkProject, keyed, processKey } from "#runtime/store/sealed.ts"
@@ -98,6 +99,7 @@ const migrate = Effect.suspend(() => {
       "0034_invocation_rounds": invocationRounds,
       "0035_sealed_requests": Effect.suspend(() => sealRequests(created)),
       "0036_round_owner_started": roundOwnerStarted,
+      "0037_file_moves": fileMoves,
     }),
     // The record table of every released database.
     table: "spindle_schema_migrations",

@@ -362,6 +362,22 @@ describe.each(contexts)("Thread file streams %s", (context) => {
         expect(first.value.data.every((byte) => byte === 53)).toBe(true)
       }),
   )
+
+  it.each([
+    ["the file", "d/big", "d/elsewhere"],
+    ["its directory", "d", "elsewhere"],
+  ])("rule 10; failure 8: moving %s away and back invalidates a stream", (_, from, to) =>
+    check(async (state) => {
+      await state.writeFile("d/big", new Uint8Array(MiB + 1).buffer, mime)
+      const stream = await iterator(state, "d/big")
+      expect.assert(!(await stream.next()).done)
+      await state.moveFile(from, to)
+      await state.moveFile(to, from)
+      await expect(stream.next()).rejects.toThrow(/changed while it was being read/iu)
+      const reopened = await iterator(state, "d/big")
+      expect((await reopened.next()).done).toBe(false)
+    }),
+  )
 })
 
 describe.each(contexts)("Thread file mutations %s", (context) => {
