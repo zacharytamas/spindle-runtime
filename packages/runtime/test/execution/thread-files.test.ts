@@ -394,6 +394,23 @@ describe.each(contexts)("Thread file mutations %s", (context) => {
       await expect(state.readdirFile("/")).resolves.toStrictEqual({ entries: [] })
     }))
 
+  it("rules 13, 14: a move and a rename keep both timestamps", () =>
+    check(async (state) => {
+      const { createdAt, updatedAt } = await state.writeFile("a", "x", text)
+      await expect(state.moveFile("a", "b")).resolves.toMatchObject({ createdAt, updatedAt })
+      await expect(state.renameFile("b", "c")).resolves.toMatchObject({ createdAt, updatedAt })
+    }))
+
+  it("path rules: names that differ only in case or Unicode normalization are separate files", () =>
+    check(async (state) => {
+      const names = ["A", "a", "e\u0301", "\u00E9"]
+      for (const name of names) {
+        await state.writeFile(name, name, text)
+      }
+      const { entries } = await state.readdirFile("/")
+      expect(entries.map((entry) => entry.name)).toStrictEqual(names)
+    }))
+
   it("rules 11, 12: remove files and empty directories only; retrying a removal succeeds", () =>
     check(async (state) => {
       await state.writeFile("d/f", "kept", text)

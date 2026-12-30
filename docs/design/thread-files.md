@@ -120,6 +120,13 @@ The [file methods](../../packages/runtime/src/execution/thread-files.ts) check t
 4. **A limit of 256 MiB of new bytes per transaction.** The limit is Spindle's, not the spec's.
 5. **No images in the assistant perspective.** The package types assistant content as a string, so an image attached to a message in the assistant perspective stays a description. `infrastructure:runtime:a3bd2fbf` and `specification:prompts:49f402d9` stay partial for that case.
 
+### Decided by the operator on 2026-12-07
+
+1. **Refusal kinds.** An argument problem throws `InvalidArguments` before the tree is read: a value of the wrong type, a detached buffer, a malformed path, name, or search pattern, the root where a call would change it, an empty `mimeType`, or a bad `width` or `height`. A refusal the tree decides throws `FileRefused`: missing, exists, not empty, a file in the way, a directory where bytes are wanted, or changed while read.
+2. **A move keeps timestamps.** `moveFile` and `renameFile` keep `createdAt` and `updatedAt`.
+3. **A move counts as a change for an open stream,** even when the file, or another copy of its bytes, ends up back at the stream's path.
+4. **Paths are byte-exact.** `é` and `e` followed by a combining accent are two names, as are `A` and `a`. Spindle does not normalize Unicode or fold case.
+
 ### Implementation details decided by this note
 
 - Chunks hold 1 MiB. The package's comment says files over 1.75 MB are chunked. The spec names no threshold.
