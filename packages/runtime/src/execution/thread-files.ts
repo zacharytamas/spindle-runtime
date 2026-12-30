@@ -70,6 +70,7 @@ const isDimension = (value: unknown): value is number | undefined =>
 // but an ArrayBuffer, a SharedArrayBuffer included.
 const getter = (prototype: object, name: string) => Object.getOwnPropertyDescriptor(prototype, name)?.get
 const arrayBufferLength = getter(ArrayBuffer.prototype, "byteLength")
+const arrayBufferDetached = getter(ArrayBuffer.prototype, "detached")
 const isArrayBuffer = (value: unknown): value is ArrayBuffer => {
   try {
     arrayBufferLength?.call(value)
@@ -112,6 +113,9 @@ const copyBytes = (data: unknown) => {
   const parts = bufferParts(data)
   if (parts === undefined || !isArrayBuffer(parts.buffer)) {
     return "writeFile takes a string, an ArrayBuffer or an ArrayBuffer view"
+  }
+  if (arrayBufferDetached?.call(parts.buffer) === true) {
+    return "writeFile takes a buffer that has not been transferred"
   }
   if (parts.byteLength > transactionBytes) {
     return parts.byteLength

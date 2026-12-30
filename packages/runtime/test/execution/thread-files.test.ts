@@ -367,6 +367,17 @@ describe.each(contexts)("Thread file streams %s", (context) => {
 describe.each(contexts)("Thread file mutations %s", (context) => {
   const check = (body: (state: ThreadState) => Promise<void>) => withHandle(context, body)
 
+  it("rule 1: a detached buffer, or a view of one, is refused and writes nothing", () =>
+    check(async (state) => {
+      const buffer = new ArrayBuffer(8)
+      const view = new Uint8Array(buffer)
+      structuredClone(buffer, { transfer: [buffer] })
+      await expect(attempt(() => state.writeFile("f", buffer, mime))).resolves.toBe("InvalidArguments")
+      // @ts-expect-error The package types data as string | ArrayBuffer, and rule 1 also takes a view.
+      await expect(attempt(() => state.writeFile("f", view, mime))).resolves.toBe("InvalidArguments")
+      await expect(state.readdirFile("/")).resolves.toStrictEqual({ entries: [] })
+    }))
+
   it("rules 11, 12: remove files and empty directories only; retrying a removal succeeds", () =>
     check(async (state) => {
       await state.writeFile("d/f", "kept", text)

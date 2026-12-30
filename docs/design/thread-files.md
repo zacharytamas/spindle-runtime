@@ -49,7 +49,7 @@ The [file methods](../../packages/runtime/src/execution/thread-files.ts) check t
 
 **Writing.**
 
-1. `writeFile(path, data, mimeType, options?)` creates or replaces a file. A string is stored as UTF-8. An `ArrayBuffer` or any `ArrayBuffer` view is copied before the method returns its promise, so a caller that reuses its buffer cannot change what is stored.
+1. `writeFile(path, data, mimeType, options?)` creates or replaces a file. A string is stored as UTF-8. An `ArrayBuffer` or any `ArrayBuffer` view is copied before the method returns its promise, so a caller that reuses its buffer cannot change what is stored. A detached buffer is refused with `InvalidArguments`.
 2. Missing parent directories are created. The spec's own example needs this, since it writes `/data/config.json` without making `/data` first.
 3. Writing where a directory exists is refused. Writing below a path that is a file is refused.
 4. Replacing a file keeps its `created_at`, gives it a new content id, and updates `updated_at`.
