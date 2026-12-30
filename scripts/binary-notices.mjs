@@ -9,7 +9,7 @@ if (!(metafile && bunVersion)) {
 }
 
 const modules = `${path.sep}node_modules${path.sep}`
-const licenseName = /^(?:licen[sc]e|notice|copying)/iu
+const licenseName = /^(?:third[-_]?party[-_]?)?(?:licen[sc]e|notice|copying)/iu
 const commit = /[0-9a-f]{40}/u
 
 const packageFolder = (input) => {
