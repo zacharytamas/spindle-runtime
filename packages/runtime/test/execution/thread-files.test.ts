@@ -362,10 +362,54 @@ describe.each(contexts)("Thread file streams %s", (context) => {
         expect(first.value.data.every((byte) => byte === 53)).toBe(true)
       }),
   )
+
+  it.each([
+    ["the file", "d/big", "d/elsewhere"],
+    ["its directory", "d", "elsewhere"],
+  ])("rule 10; failure 8: moving %s away and back invalidates a stream", (_, from, to) =>
+    check(async (state) => {
+      await state.writeFile("d/big", new Uint8Array(MiB + 1).buffer, mime)
+      const stream = await iterator(state, "d/big")
+      expect.assert(!(await stream.next()).done)
+      await state.moveFile(from, to)
+      await state.moveFile(to, from)
+      await expect(stream.next()).rejects.toThrow(/changed while it was being read/iu)
+      const reopened = await iterator(state, "d/big")
+      expect((await reopened.next()).done).toBe(false)
+    }),
+  )
 })
 
 describe.each(contexts)("Thread file mutations %s", (context) => {
   const check = (body: (state: ThreadState) => Promise<void>) => withHandle(context, body)
+
+  it("rule 1: a detached buffer, or a view of one, is refused and writes nothing", () =>
+    check(async (state) => {
+      const buffer = new ArrayBuffer(8)
+      const view = new Uint8Array(buffer)
+      structuredClone(buffer, { transfer: [buffer] })
+      await expect(attempt(() => state.writeFile("f", buffer, mime))).resolves.toBe("InvalidArguments")
+      // @ts-expect-error The package types data as string | ArrayBuffer, and rule 1 also takes a view.
+      await expect(attempt(() => state.writeFile("f", view, mime))).resolves.toBe("InvalidArguments")
+      await expect(state.readdirFile("/")).resolves.toStrictEqual({ entries: [] })
+    }))
+
+  it("rules 13, 14: a move and a rename keep both timestamps", () =>
+    check(async (state) => {
+      const { createdAt, updatedAt } = await state.writeFile("a", "x", text)
+      await expect(state.moveFile("a", "b")).resolves.toMatchObject({ createdAt, updatedAt })
+      await expect(state.renameFile("b", "c")).resolves.toMatchObject({ createdAt, updatedAt })
+    }))
+
+  it("path rules: names that differ only in case or Unicode normalization are separate files", () =>
+    check(async (state) => {
+      const names = ["A", "a", "e\u0301", "\u00E9"]
+      for (const name of names) {
+        await state.writeFile(name, name, text)
+      }
+      const { entries } = await state.readdirFile("/")
+      expect(entries.map((entry) => entry.name)).toStrictEqual(names)
+    }))
 
   it("rules 11, 12: remove files and empty directories only; retrying a removal succeeds", () =>
     check(async (state) => {

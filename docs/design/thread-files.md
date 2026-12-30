@@ -6,7 +6,7 @@ Each thread has its own file tree. The [Client API](client-api.md) exposes files
 
 Files live in the thread's SQLite database.
 
-- `files` holds one row per file or directory. Its columns are `thread_id`, `path`, `parent`, `name`, `is_directory`, `mime_type`, `size`, `content_id`, `metadata`, `width`, `height`, `created_at`, and `updated_at`. The key is `(thread_id, path)`. An index on `(thread_id, parent, name)` serves directory listings, and an index on `content_id` serves the content rule below.
+- `files` holds one row per file or directory. Its columns are `thread_id`, `path`, `parent`, `name`, `is_directory`, `mime_type`, `size`, `content_id`, `metadata`, `width`, `height`, `created_at`, `updated_at`, and `move_id`. The key is `(thread_id, path)`. An index on `(thread_id, parent, name)` serves directory listings, and an index on `content_id` serves the content rule below.
 - `file_chunks` holds the bytes. Its columns are `content_id`, `idx`, and `data BLOB`, with a unique key on `(content_id, idx)`. A chunk holds 1 MiB, and the last chunk holds the rest.
 - Both tables are `STRICT`. `files` is `WITHOUT ROWID`. `file_chunks` keeps its rowid, because SQLite advises `WITHOUT ROWID` only for rows smaller than about a twentieth of a page.
 - A path names a row. Bytes belong to a content id, a fresh UUID for every write, so a content id names one version of one file's bytes. A move or rename changes only path columns and never touches a chunk. After any statement that drops a reference, the store deletes the chunks of a content id that no `files` row in any thread names, in the same transaction. Spindle can copy a file to a child thread by inserting one `files` row that names the same content id.
@@ -49,7 +49,7 @@ The [file methods](../../packages/runtime/src/execution/thread-files.ts) check t
 
 **Writing.**
 
-1. `writeFile(path, data, mimeType, options?)` creates or replaces a file. A string is stored as UTF-8. An `ArrayBuffer` or any `ArrayBuffer` view is copied before the method returns its promise, so a caller that reuses its buffer cannot change what is stored.
+1. `writeFile(path, data, mimeType, options?)` creates or replaces a file. A string is stored as UTF-8. An `ArrayBuffer` or any `ArrayBuffer` view is copied before the method returns its promise, so a caller that reuses its buffer cannot change what is stored. A detached buffer is refused with `InvalidArguments`.
 2. Missing parent directories are created. The spec's own example needs this, since it writes `/data/config.json` without making `/data` first.
 3. Writing where a directory exists is refused. Writing below a path that is a file is refused.
 4. Replacing a file keeps its `created_at`, gives it a new content id, and updates `updated_at`.
@@ -61,7 +61,7 @@ The [file methods](../../packages/runtime/src/execution/thread-files.ts) check t
 7. `readFile` returns a new `ArrayBuffer`, or `null` for a missing path. It refuses a directory.
 8. `statFile` returns the record or `null`.
 9. `readdirFile` returns direct children sorted by name in code-point order. A missing path returns `{ entries: [] }`, since Threads section 11.3 says empty results do not throw. A file path is refused.
-10. `readFileStream` returns `null` for a missing path. Otherwise it yields one `FileChunk` per stored chunk, in order, with `totalChunks` taken from the record. Each step is one deferred read transaction that checks the handle's gate, checks that the path still holds the content id the stream opened with, and reads one chunk. A file under 1 MiB yields one chunk with `index: 0`, `totalChunks: 1`, and `isLast: true`. An aborted signal ends the iteration before the next read. If the file was replaced, moved, or deleted, the next step throws an error that says the file changed while it was being read, whether or not its old chunks still exist. An expired handle throws on the next step, as any call through it does.
+10. `readFileStream` returns `null` for a missing path. Otherwise it yields one `FileChunk` per stored chunk, in order, with `totalChunks` taken from the record. Each step is one deferred read transaction that checks the handle's gate, checks that the path still holds the content id and the `move_id` the stream opened with, and reads one chunk. Every move stamps the rows it moves with a fresh `move_id` (migration `0037`), because a move keeps the content id and copies share one: a file moved away and back, or another copy moved into the path, would otherwise pass the content check. A file under 1 MiB yields one chunk with `index: 0`, `totalChunks: 1`, and `isLast: true`. An aborted signal ends the iteration before the next read. If the file was replaced, moved, or deleted, the next step throws an error that says the file changed while it was being read, whether or not its old chunks still exist. An expired handle throws on the next step, as any call through it does.
 
 **Removing and moving.**
 
@@ -119,6 +119,13 @@ The [file methods](../../packages/runtime/src/execution/thread-files.ts) check t
 3. **Thumbnails.** `getFileThumbnail` returns `null`.
 4. **A limit of 256 MiB of new bytes per transaction.** The limit is Spindle's, not the spec's.
 5. **No images in the assistant perspective.** The package types assistant content as a string, so an image attached to a message in the assistant perspective stays a description. `infrastructure:runtime:a3bd2fbf` and `specification:prompts:49f402d9` stay partial for that case.
+
+### Decided by the operator on 2026-12-07
+
+1. **Refusal kinds.** An argument problem throws `InvalidArguments` before the tree is read: a value of the wrong type, a detached buffer, a malformed path, name, or search pattern, the root where a call would change it, an empty `mimeType`, or a bad `width` or `height`. A refusal the tree decides throws `FileRefused`: missing, exists, not empty, a file in the way, a directory where bytes are wanted, or changed while read.
+2. **A move keeps timestamps.** `moveFile` and `renameFile` keep `createdAt` and `updatedAt`.
+3. **A move counts as a change for an open stream,** even when the file, or another copy of its bytes, ends up back at the stream's path.
+4. **Paths are byte-exact.** `é` and `e` followed by a combining accent are two names, as are `A` and `a`. Spindle does not normalize Unicode or fold case.
 
 ### Implementation details decided by this note
 

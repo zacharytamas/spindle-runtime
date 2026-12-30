@@ -168,7 +168,7 @@ it.effect("every store operation prevents scheduler yields while using the conne
           external,
         ),
         openStream: files.openStream(fileThread.id, parseFilePath("/seed.txt"), external),
-        readChunk: files.readChunk(fileThread.id, parseFilePath("/seed.txt"), stream.contentId, 0, external),
+        readChunk: files.readChunk(fileThread.id, parseFilePath("/seed.txt"), stream, 0, external),
         findFiles: files.findFiles(fileThread.id, /.*/u, external),
         grepFiles: files.grepFiles(fileThread.id, /hello/u, external),
         getFileStats: files.getFileStats(fileThread.id, external),

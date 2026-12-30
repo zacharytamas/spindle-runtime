@@ -102,6 +102,8 @@ export interface FileRow {
   readonly height: number | null
   readonly created_at: number
   readonly updated_at: number
+  // Rule 10: the move that last placed this row, so a stream tells the file it opened from one moved into its path.
+  readonly move_id: string | null
 }
 
 export const fileColumns = [
@@ -116,6 +118,7 @@ export const fileColumns = [
   "height",
   "created_at",
   "updated_at",
+  "move_id",
 ].join(", ")
 
 export const toFileRecord = (row: FileRow): FileRecord => ({

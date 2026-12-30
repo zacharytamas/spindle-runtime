@@ -70,6 +70,7 @@ const isDimension = (value: unknown): value is number | undefined =>
 // but an ArrayBuffer, a SharedArrayBuffer included.
 const getter = (prototype: object, name: string) => Object.getOwnPropertyDescriptor(prototype, name)?.get
 const arrayBufferLength = getter(ArrayBuffer.prototype, "byteLength")
+const arrayBufferDetached = getter(ArrayBuffer.prototype, "detached")
 const isArrayBuffer = (value: unknown): value is ArrayBuffer => {
   try {
     arrayBufferLength?.call(value)
@@ -112,6 +113,9 @@ const copyBytes = (data: unknown) => {
   const parts = bufferParts(data)
   if (parts === undefined || !isArrayBuffer(parts.buffer)) {
     return "writeFile takes a string, an ArrayBuffer or an ArrayBuffer view"
+  }
+  if (arrayBufferDetached?.call(parts.buffer) === true) {
+    return "writeFile takes a buffer that has not been transferred"
   }
   if (parts.byteLength > transactionBytes) {
     return parts.byteLength
@@ -226,16 +230,16 @@ const fileReads = (
   // Rule 10: each step is one read through the bridge, so an expired handle or a changed file throws on the next step.
   const chunks = async function* (
     path: FilePath,
-    contentId: string,
-    totalChunks: number,
+    opened: { readonly contentId: string; readonly moveId: string | null; readonly totalChunks: number },
     signal: AbortSignal | undefined,
   ) {
+    const { totalChunks } = opened
     for (let index = 0; index < totalChunks; index++) {
       if (signal?.aborted) {
         return
       }
       // oxlint-disable-next-line no-await-in-loop -- Each chunk is read lazily on demand so abort or expiration stops the stream before the next chunk.
-      const data = await run(files.readChunk(threadId, path, contentId, index, origin))
+      const data = await run(files.readChunk(threadId, path, opened, index, origin))
       // Spec section 9.4 item 6: an abort during the read stops the stream before it yields that chunk.
       if (signal?.aborted) {
         return
@@ -258,7 +262,7 @@ const fileReads = (
       }
       return at("readFileStream", input, async (path) => {
         const opened = await run(files.openStream(threadId, path, origin))
-        return opened && chunks(path, opened.contentId, opened.totalChunks, signal)
+        return opened && chunks(path, opened, signal)
       })
     },
     // Rule 18: Spindle has no image decoder, and the package documents null as "not available". The call still

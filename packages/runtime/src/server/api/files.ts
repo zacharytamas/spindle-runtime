@@ -57,7 +57,7 @@ export const fileRead = Effect.fnUntraced(function* (threadId: string, tail: str
     return yield* new FileReadRefused({ code: "file_not_found" })
   }
   const project = yield* threadProjector(threadId)
-  const read = (index: number) => files.readChunk(threadId, path, opened.contentId, index, external)
+  const read = (index: number) => files.readChunk(threadId, path, opened, index, external)
   const body = deadlined(opened.totalChunks, read, threadId, deadline)
   const headers = {
     "x-content-type-options": "nosniff",
