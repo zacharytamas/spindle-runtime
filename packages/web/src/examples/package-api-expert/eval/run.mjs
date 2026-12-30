@@ -11,7 +11,8 @@ const MODELS_DEV_URL = "https://models.dev/api.json"
 const PREFERRED_PROVIDERS = ["openai", "anthropic", "google", "openrouter"]
 
 const projectDir = path.resolve(process.argv[2] ?? ".")
-const targetRepo = path.resolve(process.env.TARGET_REPO ?? projectDir)
+const envTarget = process.env.TARGET_REPO?.trim()
+const targetRepo = path.resolve(envTarget && envTarget.length > 0 ? envTarget : projectDir)
 process.env.TARGET_REPO = targetRepo
 
 const spindleBin = process.env.SPINDLE_BIN ?? "spindle"
@@ -136,7 +137,7 @@ const gradeAnswer = (answer, expected, reasons) => {
     reasons.push("missing answer value in kv")
     return
   }
-  const pkg = resolveInstalledPackage(expected.packageName)
+  const pkg = resolveInstalledPackage(expected.packageName, targetRepo)
   if (answer.packageName !== expected.packageName) {
     reasons.push(`packageName ${answer.packageName} !== ${expected.packageName}`)
   }
@@ -161,7 +162,7 @@ const gradeAnswer = (answer, expected, reasons) => {
       reasons.push(`snippet contains forbidden token ${forbidden}`)
     }
   }
-  const check = typecheckSnippet(answer.snippet ?? "")
+  const check = typecheckSnippet(answer.snippet ?? "", targetRepo)
   if (!check.ok) {
     reasons.push(`snippet failed independent typecheck: ${check.diagnostics.map((d) => d.message).join(" | ")}`)
   }

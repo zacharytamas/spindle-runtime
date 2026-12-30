@@ -1,14 +1,14 @@
 import { defineTool } from "@standardagents/spec"
 import { z } from "zod"
-import { listDeclarationFiles, resolveInstalledPackage } from "../../lib/package-fs.ts"
+import { getTargetRepo, listDeclarationFiles, resolveInstalledPackage } from "../../lib/package-fs.ts"
 
 export default defineTool({
   description: "Inspect an installed package version, exports map, and sample TypeScript declaration files.",
   args: z.object({
     packageName: z.string().describe("Installed npm package name such as effect, zod, or @standardagents/spec"),
   }),
-  execute: async (_state, { packageName }) => {
-    const pkg = resolveInstalledPackage(packageName)
+  execute: async (state, { packageName }) => {
+    const pkg = resolveInstalledPackage(packageName, getTargetRepo(state))
     if (pkg === null) {
       return { status: "error", result: `Package ${packageName} is not installed in the target repository.` }
     }

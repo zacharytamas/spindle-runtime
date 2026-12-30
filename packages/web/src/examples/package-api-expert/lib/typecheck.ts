@@ -5,14 +5,19 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs"
+import { createRequire } from "node:module"
 import os from "node:os"
 import path from "node:path"
 import ts from "typescript"
 import { getTargetRepo, hashSnippet } from "./package-fs.ts"
+
+const require = createRequire(import.meta.url)
 
 const SUPPRESSION_RE = /@ts-(?:ignore|expect-error|nocheck)\b/u
 const TSC_DIAG_RE = /^.*?\((?<line>\d+),(?<column>\d+)\):\s+error\s+TS(?<code>\d+):\s+(?<message>.+)$/u
@@ -28,6 +33,11 @@ export interface TypecheckResult {
   readonly ok: boolean
   readonly snippetHash: string
   readonly diagnostics: readonly TypecheckDiagnostic[]
+}
+
+interface TscCommand {
+  readonly command: string
+  readonly prefixArgs: readonly string[]
 }
 
 const findExplicitAny = (code: string): TypecheckDiagnostic | null => {
@@ -51,57 +61,75 @@ const findExplicitAny = (code: string): TypecheckDiagnostic | null => {
   }
 }
 
-const resolveTscBin = (targetRepo: string): string => {
+const resolveTscCommand = (targetRepo: string): TscCommand => {
   const binName = os.platform() === "win32" ? "tsc.cmd" : "tsc"
-  let current = targetRepo
+  let current = realpathSync(targetRepo)
   while (true) {
     const candidate = path.join(current, "node_modules", ".bin", binName)
     if (existsSync(candidate)) {
-      return candidate
+      return { command: candidate, prefixArgs: [] }
+    }
+    if (existsSync(path.join(current, ".git"))) {
+      break
     }
     const parent = path.dirname(current)
     if (parent === current) {
-      return "tsc"
+      break
     }
     current = parent
   }
+
+  try {
+    const tsPkgDir = path.dirname(require.resolve("typescript/package.json"))
+    const bundledTsc = path.join(tsPkgDir, "bin", "tsc")
+    if (existsSync(bundledTsc)) {
+      return { command: process.execPath, prefixArgs: [bundledTsc] }
+    }
+  } catch {
+    // Fall through to PATH lookup.
+  }
+
+  return { command: "tsc", prefixArgs: [] }
 }
 
 const linkScopePackages = (scopeDir: string, scopeName: string, destScopeDir: string, linked: Set<string>): void => {
-  for (const pkg of readdirSync(scopeDir)) {
-    if (pkg.startsWith(".")) {
+  for (const entry of readdirSync(scopeDir, { withFileTypes: true })) {
+    if (entry.name.startsWith(".") || (!entry.isDirectory() && !entry.isSymbolicLink())) {
       continue
     }
-    const key = `${scopeName}/${pkg}`
+    const key = `${scopeName}/${entry.name}`
     if (linked.has(key)) {
       continue
     }
     linked.add(key)
     mkdirSync(destScopeDir, { recursive: true })
-    symlinkSync(path.join(scopeDir, pkg), path.join(destScopeDir, pkg), "dir")
+    symlinkSync(path.join(scopeDir, entry.name), path.join(destScopeDir, entry.name), "dir")
   }
 }
 
 const mirrorNodeModules = (targetRepo: string, destNodeModules: string): void => {
   mkdirSync(destNodeModules, { recursive: true })
   const linked = new Set<string>()
-  let current = targetRepo
+  let current = realpathSync(targetRepo)
 
   while (true) {
     const candidate = path.join(current, "node_modules")
-    if (existsSync(candidate)) {
-      for (const entry of readdirSync(candidate)) {
-        if (entry.startsWith(".")) {
+    if (existsSync(candidate) && statSync(candidate).isDirectory()) {
+      for (const entry of readdirSync(candidate, { withFileTypes: true })) {
+        if (entry.name.startsWith(".") || (!entry.isDirectory() && !entry.isSymbolicLink())) {
           continue
         }
-        const sourcePath = path.join(candidate, entry)
-        if (entry.startsWith("@")) {
-          linkScopePackages(sourcePath, entry, path.join(destNodeModules, entry), linked)
-        } else if (!linked.has(entry)) {
-          linked.add(entry)
-          symlinkSync(sourcePath, path.join(destNodeModules, entry), "dir")
+        const sourcePath = path.join(candidate, entry.name)
+        if (entry.name.startsWith("@")) {
+          linkScopePackages(sourcePath, entry.name, path.join(destNodeModules, entry.name), linked)
+        } else if (!linked.has(entry.name)) {
+          linked.add(entry.name)
+          symlinkSync(sourcePath, path.join(destNodeModules, entry.name), "dir")
         }
       }
+    }
+    if (existsSync(path.join(current, ".git"))) {
+      return
     }
     const parent = path.dirname(current)
     if (parent === current) {
@@ -142,7 +170,7 @@ const parseTscDiagnostics = (output: string): TypecheckDiagnostic[] => {
   return diagnostics
 }
 
-export const typecheckSnippet = (code: string): TypecheckResult => {
+export const typecheckSnippet = (code: string, targetRepo: string = getTargetRepo()): TypecheckResult => {
   const snippetHash = hashSnippet(code)
 
   if (SUPPRESSION_RE.test(code)) {
@@ -162,7 +190,16 @@ export const typecheckSnippet = (code: string): TypecheckResult => {
     }
   }
 
-  const targetRepo = getTargetRepo()
+  if (!existsSync(targetRepo) || !statSync(targetRepo).isDirectory()) {
+    return {
+      ok: false,
+      snippetHash,
+      diagnostics: [
+        { line: 1, column: 1, code: 0, message: `Target repository directory does not exist: ${targetRepo}` },
+      ],
+    }
+  }
+
   const tempDir = mkdtempSync(path.join(os.tmpdir(), "spindle-api-check-"))
   try {
     const nodeModules = path.join(tempDir, "node_modules")
@@ -186,8 +223,10 @@ export const typecheckSnippet = (code: string): TypecheckResult => {
     )
     writeFileSync(path.join(tempDir, "snippet.mts"), code)
 
-    const tscBin = resolveTscBin(targetRepo)
-    const result = spawnSync(tscBin, ["-p", tsconfigPath, "--pretty", "false"], { encoding: "utf8" })
+    const tsc = resolveTscCommand(targetRepo)
+    const result = spawnSync(tsc.command, [...tsc.prefixArgs, "-p", tsconfigPath, "--pretty", "false"], {
+      encoding: "utf8",
+    })
     if (result.error) {
       return {
         ok: false,
