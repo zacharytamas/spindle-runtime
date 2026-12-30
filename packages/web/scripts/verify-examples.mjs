@@ -36,10 +36,17 @@ const HERO_PATH = path.join(WEB_ROOT, "src", "components", "SpindleHero.astro")
 const BUILDERS_DOC = path.join(WEB_ROOT, "src", "content", "docs", "reference", "spec-builders.md")
 const THREAD_STATE_DOC = path.join(WEB_ROOT, "src", "content", "docs", "reference", "thread-state.md")
 
+const buildEnv = (overrides) => {
+  if (!overrides) {
+    return process.env
+  }
+  return Object.fromEntries(Object.entries({ ...process.env, ...overrides }).filter(([, value]) => value !== undefined))
+}
+
 const runCommand = (command, args, options = {}) => {
   const result = spawnSync(command, args, {
     cwd: options.cwd ?? REPO_ROOT,
-    env: options.env ?? process.env,
+    env: buildEnv(options.env),
     encoding: "utf8",
   })
   if (result.error) {
@@ -56,7 +63,7 @@ const runCommand = (command, args, options = {}) => {
 const runCli = (args, options = {}) =>
   runCommand(process.execPath, [CLI_MAIN, ...args], {
     cwd: options.cwd ?? REPO_ROOT,
-    env: options.env ?? process.env,
+    env: options.env,
     allowFailure: options.allowFailure,
   })
 
@@ -64,7 +71,7 @@ const runCliAsync = (args, options = {}) =>
   new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [CLI_MAIN, ...args], {
       cwd: options.cwd ?? REPO_ROOT,
-      env: options.env ?? process.env,
+      env: buildEnv(options.env),
       stdio: ["ignore", "pipe", "pipe"],
     })
     let stdout = ""
@@ -107,11 +114,7 @@ const assertContainsNone = (text, forbidden, context) => {
   }
 }
 
-const envWithoutTarget = (extra = {}) => {
-  const env = { ...process.env }
-  delete env.TARGET_REPO
-  return { ...env, ...extra }
-}
+const envWithoutTarget = (extra = {}) => ({ TARGET_REPO: undefined, ...extra })
 
 const writeSyntheticPkg = (pkgDir, name, version, dts) => {
   mkdirSync(path.join(pkgDir, "dist"), { recursive: true })
@@ -392,7 +395,7 @@ const startMockOpenRouterServer = (fixture) =>
 const runMcpSession = async ({ workspace, launchCwd, env, checkList, expectInclude, expectExclude }) => {
   const child = spawn(process.execPath, [CLI_MAIN, "mcp", "--workspace", workspace, "--timeout", "30"], {
     cwd: launchCwd,
-    env,
+    env: buildEnv(env),
     stdio: ["pipe", "pipe", "pipe"],
   })
   let stdoutBuf = ""
@@ -636,7 +639,7 @@ const verifySnippetTypes = (failures) => {
       failures.push(`Expected an explicit any diagnostic at the type in ${code}`)
     }
   }
-  const valid = typecheckSnippet('const any = { any: "any" } // type API = any')
+  const valid = typecheckSnippet('const any = { any: "any" } // type API = any', WEB_ROOT)
   if (!valid.ok) {
     failures.push("Only an any type should fail, not identifiers, property names, literals or comments")
   }
