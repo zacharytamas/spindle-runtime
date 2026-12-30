@@ -1,5 +1,13 @@
 # standardagent-code-reviewer
 
+## 0.2.4
+
+### Patch Changes
+
+- 1e7dad7: Declare how to register the reviewer, so `spindle add standardagent-code-reviewer` can set it up.
+- Updated dependencies [1e7dad7]
+  - spindle-runtime@0.5.0
+
 ## 0.2.3
 
 ### Patch Changes
