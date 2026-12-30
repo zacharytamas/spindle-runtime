@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs"
 import path from "node:path"
 import { defineTool } from "@standardagents/spec"
 import { z } from "zod"
-import { listDeclarationFiles, resolveInstalledPackage } from "../../lib/package-fs.ts"
+import { getTargetRepo, listDeclarationFiles, resolveInstalledPackage } from "../../lib/package-fs.ts"
 
 const MAX_MATCHES = 30
 const MAX_PER_FILE_MULTI = 5
@@ -29,7 +29,7 @@ export default defineTool({
       ),
   }),
   execute: async (state, { packageName, query, pathPrefix }) => {
-    const pkg = resolveInstalledPackage(packageName)
+    const pkg = resolveInstalledPackage(packageName, getTargetRepo(state))
     if (pkg === null) {
       return { status: "error", result: `Package ${packageName} is not installed in the target repository.` }
     }

@@ -3,6 +3,7 @@ import { defineTool } from "@standardagents/spec"
 import { z } from "zod"
 import {
   extractImportSpecifiers,
+  getTargetRepo,
   hashSnippet,
   resolveDeclarationPath,
   resolveInstalledPackage,
@@ -11,7 +12,7 @@ import {
 
 export default defineTool({
   description:
-    "Return the verified API answer and end the turn. Requires prior verify_snippet success and real citations.",
+    "Return the verified API answer and end the session. Requires prior verify_snippet success and real citations.",
   args: z.object({
     packageName: z.string().describe("Installed npm package name"),
     packageVersion: z.string().describe("Installed package version from inspect_package"),
@@ -31,7 +32,7 @@ export default defineTool({
   execute: async (state, args) => {
     const reject = (reason: string) => ({ status: "error" as const, result: reason })
 
-    const pkg = resolveInstalledPackage(args.packageName)
+    const pkg = resolveInstalledPackage(args.packageName, getTargetRepo(state))
     if (pkg === null) {
       return reject(`Package ${args.packageName} is not installed in the target repository.`)
     }
@@ -84,7 +85,7 @@ export default defineTool({
       brief,
     }
     await state.setValue("answer", answer)
-    state.execution?.forceTurn("b")
+    await state.stopSession({ result: brief })
 
     return {
       status: "success",

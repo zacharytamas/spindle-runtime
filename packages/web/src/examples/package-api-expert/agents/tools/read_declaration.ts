@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs"
 import { defineTool } from "@standardagents/spec"
 import { z } from "zod"
-import { resolveDeclarationPath, resolveInstalledPackage } from "../../lib/package-fs.ts"
+import { getTargetRepo, resolveDeclarationPath, resolveInstalledPackage } from "../../lib/package-fs.ts"
 
 const MAX_WINDOW = 150
 
@@ -17,7 +17,7 @@ export default defineTool({
     if (endLine !== undefined && endLine < startLine) {
       return { status: "error", result: "endLine must be greater than or equal to startLine." }
     }
-    const pkg = resolveInstalledPackage(packageName)
+    const pkg = resolveInstalledPackage(packageName, getTargetRepo(state))
     if (pkg === null) {
       return { status: "error", result: `Package ${packageName} is not installed in the target repository.` }
     }

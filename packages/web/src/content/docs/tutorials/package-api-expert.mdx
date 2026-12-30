@@ -1,6 +1,6 @@
 ---
 title: Build a package API expert for coding agents
-description: Build a specialist Standard Agent that inspects installed TypeScript declarations, rejects unverified snippets with forceTurn, benchmarks models, and connects to Codex or Claude Code.
+description: Build a specialist Standard Agent that inspects installed TypeScript declarations, rejects unverified snippets with stopSession, targets explicit checkouts over CLI or MCP, and benchmarks models.
 ---
 
 import { Aside, CardGrid, Code, FileTree, LinkCard, TabItem, Tabs } from "@astrojs/starlight/components"
@@ -25,7 +25,7 @@ import searchToolSrc from "#web/examples/package-api-expert/agents/tools/search_
 import typecheckSrc from "#web/examples/package-api-expert/lib/typecheck.ts?raw"
 import verifyToolSrc from "#web/examples/package-api-expert/agents/tools/verify_snippet.ts?raw"
 
-In this tutorial, you build `package_api_expert`, a Standard Agent Specification 0.2.0 specialist that inspects installed `node_modules` declarations, compiles proposed usage code against strict TypeScript before returning, keeps large `.d.ts` files out of your main coding session, and supports a 20-line `effect_v4_expert` specialization sharing the same tools.
+In this tutorial, you build `package_api_expert`, a Standard Agent Specification 0.2.0 specialist that inspects installed `node_modules` declarations, compiles proposed usage code against strict TypeScript before returning, keeps large `.d.ts` files out of your main coding session, and supports a thin `effect_v4_expert` specialization sharing the same tools.
 
 ## Prerequisites
 
@@ -46,12 +46,12 @@ In this tutorial, you build `package_api_expert`, a Standard Agent Specification
 - package.json
 - tsconfig.json includes `agents/**/*.ts`, `lib/**/*.ts`, `.agents/types.d.ts`
 - lib/
-  - package-fs.ts breadth-first declaration search and citation validation
+  - package-fs.ts checkout resolution, breadth-first declaration search, and citation validation
   - typecheck.ts strict `.mts` compiler gate
 - agents/
   - agents/
     - package_api_expert.ts `maxSteps: 16`, `stopOnResponse: false`
-    - effect_v4_expert.ts 20-line specialized agent
+    - effect_v4_expert.ts specialized agent
   - models/
     - default.ts OpenRouter or chosen preset
   - prompts/
@@ -63,11 +63,11 @@ In this tutorial, you build `package_api_expert`, a Standard Agent Specification
     - search_declarations.ts export-prioritized search
     - read_declaration.ts 150-line windowed reader
     - verify_snippet.ts stores verified SHA-256 hashes in `kv`
-    - answer_api_question.ts enforces verification gate and calls `forceTurn("b")`
+    - answer_api_question.ts enforces verification gate and calls `stopSession`
 - scripts/
   - effect-context-service.json happy-path offline script
   - reject-unverified-then-fix.json exercises the rejection gate
-  - ask.mjs wrapper printing only the verified brief
+  - ask.mjs wrapper accepting `--workspace` and printing only the verified brief
 - eval/
   - cases.json five version-shifted API questions
   - models.json candidate ladder
@@ -91,7 +91,7 @@ In `tsconfig.json`, set `compilerOptions.target` to `"ES2023"` so TypeScript rec
 
 ## 2. Add declaration lookup and compiler helpers
 
-Create `lib/package-fs.ts` and `lib/typecheck.ts`. Breadth-first traversal with `/internal/` deprioritized keeps top-level `.d.ts` files ahead of deep internal directories, and `typecheckSnippet` rejects suppression comments and explicit `any` types before running `tsc --noEmit` on an isolated `.mts` file linked to `TARGET_REPO` packages.
+Create `lib/package-fs.ts` and `lib/typecheck.ts`. Breadth-first traversal with `/internal/` deprioritized keeps top-level `.d.ts` files ahead of deep internal directories. `getTargetRepo(state)` resolves the target checkout in strict order: `state.arguments.workspace` (plus an optional `config.packageDir` subpath from `agents.toml`), then `TARGET_REPO`, then `process.cwd()`. Both `resolveInstalledPackage` and `typecheckSnippet` stop walking upward at a `.git` boundary so nested git worktrees never read `node_modules` from a parent checkout. When the target checkout does not install TypeScript locally, `typecheckSnippet` falls back to the agent project's bundled `tsc` compiler.
 
 Keep the TypeScript 5 dependency from `spindle init` installed in the agent project. The helper uses its parser to reject types such as `type API = any` and `Record<string, any>` while allowing a property named `any`.
 
@@ -107,9 +107,9 @@ Keep the generated `agents/models/default.ts` so `eval/run.mjs` can substitute c
 
 ## 4. Define the tools
 
-Create the three read-only declaration tools (`inspect_package`, `search_declarations`, `read_declaration`), `verify_snippet`, and the self-correcting gate `answer_api_question`.
+Create the three read-only declaration tools (`inspect_package`, `search_declarations`, `read_declaration`), `verify_snippet`, and the self-correcting gate `answer_api_question`. All five tools resolve the target checkout through `getTargetRepo(state)`.
 
-Leaving `stopTool` unset with `stopOnResponse: false` and calling `state.execution?.forceTurn("b")` inside `answer_api_question` lets the model recover from validation errors inside the same turn. In contrast, a configured `stopTool` ends Side A's turn even on `{ status: "error" }`.
+Leaving `stopTool` unset with `stopOnResponse: false` and calling `await state.stopSession({ result: brief })` inside `answer_api_question` only after validation passes lets the model recover from validation errors inside the same turn, and works identically across `spindle run`, `spindle invoke`, and `spindle mcp`. In contrast, a configured `stopTool` ends Side A's turn even on `{ status: "error" }`.
 
 <Code code={inspectToolSrc} lang="ts" title="agents/tools/inspect_package.ts" />
 
@@ -124,6 +124,8 @@ Leaving `stopTool` unset with `stopOnResponse: false` and calling `state.executi
 ## 5. Define the prompts and agent
 
 Place the shared lookup workflow in `agents/prompts/package_api_rules.ts`, include it in `agents/prompts/package_api_expert.ts`, and set `maxSteps: 16` with `stopOnResponse: false` in `agents/agents/package_api_expert.ts`.
+
+Declare optional `workspace` and strict `config` (`packageDir`) fields in `requiredSchema` on `agents/prompts/package_api_expert.ts`. When registered with `config_id`, `spindle mcp --workspace` and `spindle invoke --workspace` populate `state.arguments.workspace` (and any `agents.toml` settings in `state.arguments.config`), while `spindle run` still passes `{}`.
 
 <Code code={rulesPromptSrc} lang="ts" title="agents/prompts/package_api_rules.ts" />
 
@@ -173,26 +175,33 @@ rm -rf "$demo"
 unset SPINDLE_ENCRYPTION_KEY_FILE
 ```
 
-The first run finishes with `idle (forced_human_turn) after 4 steps`. In the second run, step 1 rejects with `Run verify_snippet on this exact snippet...`, continues, and finishes with `idle (forced_human_turn) after 3 steps`.
+The first run finishes with `idle (state_stop_session) after 4 steps`. In the second run, step 1 rejects with `Run verify_snippet on this exact snippet...`, continues, and finishes with `idle (state_stop_session) after 3 steps`. Notice that `--dir` selects the agent project (`package-api-expert`), while `TARGET_REPO` (or your launch `cwd` if `TARGET_REPO` is unset) selects the repository whose `node_modules` you inspect.
 
 ## 8. Wire the agent into your coding agent
+
+Pick how your coding agent targets the checkout under inspection:
+
+- **`spindle mcp --workspace <checkout>` and `spindle invoke <alias> --workspace <checkout>`** require `config_id` in `~/.config/spindle/config.toml` and `workspace` plus `config` in the prompt's `requiredSchema`. Spindle binds `--workspace` (defaulting to launch `cwd` if omitted) into `state.arguments.workspace`, overriding `TARGET_REPO` and launch `cwd`. Without `config_id`, `--workspace` is not passed to `state.arguments`.
+- **`scripts/ask.mjs`** applies `--workspace <checkout>` first, then `TARGET_REPO`, then launch `cwd`.
+- **`spindle run --dir <agent-project>`** uses `--dir` to locate the agent project and reads `TARGET_REPO`, then launch `cwd`, for the inspected repository.
 
 <Tabs syncKey="delegation">
   <TabItem label="CLI wrapper + SKILL.md">
 
-Create `scripts/ask.mjs` to read only the verified `brief` from `kv` without printing raw `.d.ts` tool results to stdout.
+Create `scripts/ask.mjs` to accept `--workspace <dir>`, pass `TARGET_REPO` to `spindle run`, and print only the verified `brief` from `kv` without writing raw `.d.ts` tool results to stdout.
 
 <Code code={askScriptSrc} lang="js" title="scripts/ask.mjs" />
 
-Test offline and point `~/.agents/skills/package-api-expert/SKILL.md` at `scripts/ask.mjs`:
+Test offline and point `~/.agents/skills/package-api-expert/SKILL.md` at `scripts/ask.mjs`. Pass `--workspace /absolute/path/to/target-checkout` from your skill when launching from another directory:
 
 ```sh
 node scripts/ask.mjs \
+  --workspace . \
   --script scripts/effect-context-service.json \
   "How do I define a service and yield it in Effect.gen in effect?"
 ```
 
-Run it from the root of the repository you want to ask about, so it inspects that repository's own `node_modules`:
+Pass `--workspace /absolute/path/to/target-checkout` (or run from the repository root when omitting `--workspace`) so it inspects that repository's own `node_modules`:
 
 ````markdown
 ---
@@ -202,28 +211,56 @@ description: Look up exact TypeScript APIs and typechecked usage snippets from i
 
 # Package API expert
 
-When you need exact imports, signatures, or a verified example for an npm package installed in the current repository, delegate to the local Spindle specialist instead of reading raw `.d.ts` files into this session:
+When you need exact imports, signatures, or a verified example for an npm package installed in the target repository, delegate to the local Spindle specialist instead of reading raw `.d.ts` files into this session:
 
 ```sh
-node /absolute/path/to/package-api-expert/scripts/ask.mjs "<your question naming the package>"
+node /absolute/path/to/package-api-expert/scripts/ask.mjs \
+  --workspace /absolute/path/to/target-checkout \
+  "<your question naming the package>"
 ```
 
-Run the command from the repository root so it inspects the repository's own `node_modules`. Pass `--agent effect_v4_expert` for Effect v4 questions.
+Omit `--workspace` only when launching from the target repository root. Pass `--agent effect_v4_expert` for Effect v4 questions.
 ````
 
   </TabItem>
   <TabItem label="MCP via spindle mcp">
 
-`spindle mcp` uses `completion = "session"` by default, which requires calling `await state.stopSession({ result: brief })`. Do not pair `forceTurn("b")` with `completion = "reply"`, because forced human turns return `no_result` under reply completion.
-
-To expose `package_api_expert` over MCP, call `await state.stopSession({ result: brief })` in `answer_api_question.ts` instead of `forceTurn("b")`, then register it in `~/.config/spindle/config.toml`:
+`spindle mcp` and `spindle invoke` use `completion = "session"` by default, which matches the `await state.stopSession({ result: brief })` call in `answer_api_question.ts`. Both commands keep the launch working directory in worker processes instead of switching `process.cwd()` to `--workspace`. Include `config_id` in `~/.config/spindle/config.toml` so Spindle passes `--workspace` through `state.arguments.workspace`:
 
 ```toml
 [tools.ask_package]
 project = "/absolute/path/to/package-api-expert"
 agent = "package_api_expert"
 description = "Look up TypeScript APIs from installed node_modules with verified examples."
+config_id = "example.package_api_expert"
 completion = "session"
+```
+
+Adding `agents.toml` in the target checkout is optional for single-package repositories. In a monorepo, add `agents.toml` at the checkout root to scope lookups to one workspace package:
+
+```toml
+# /absolute/path/to/target-checkout/agents.toml
+[agents."example.package_api_expert"]
+packageDir = "packages/app"
+```
+
+Verify the registration and test against an explicit target checkout with `spindle invoke`:
+
+```sh
+spindle tools describe ask_package --json
+spindle invoke ask_package \
+  --workspace /absolute/path/to/target-checkout \
+  -m "How do I define a service and yield it in Effect.gen in effect?"
+```
+
+Then configure your MCP client with `--workspace /absolute/path/to/target-checkout`. `spindle mcp` binds `--workspace` once at server startup, so each checkout or git worktree needs its own `--workspace` binding:
+
+```toml
+# .codex/config.toml (in the target repository)
+[mcp_servers.spindle]
+command = "spindle"
+args = ["mcp", "--workspace", "/absolute/path/to/target-checkout"]
+tool_timeout_sec = 930
 ```
 
 See [Expose agents via CLI and MCP](/guides/coding-agents-and-mcp/) for Codex and Claude Code setup.
@@ -241,7 +278,7 @@ Create `eval/cases.json` (five questions across `effect`, `zod`, and `@standarda
 
 <Code code={evalRunSrc} lang="js" title="eval/run.mjs" />
 
-Run the offline grader against both scripts, then run live candidates (live runs incur provider charges):
+Run the offline grader against both scripts, then run live candidates (live runs incur provider charges). Pass `TARGET_REPO=/absolute/path/to/target-checkout` to grade against a repository other than the agent project directory:
 
 ```sh
 EVAL_SCRIPT=scripts/effect-context-service.json node eval/run.mjs .
@@ -255,7 +292,7 @@ The first offline run passes `1/1` in 4 calls; the second fails `0/1` with `expe
 
 ## 10. Specialize for Effect v4
 
-Add `effect_v4_expert` in two small files reusing `package_api_rules` and all five tools without copying tool code:
+Add `effect_v4_expert` in two small files reusing `package_api_rules`, the same `requiredSchema` checkout contract, and all five tools without copying tool code. With `requiredSchema` declared, `effect_v4_expert` can also be registered with `config_id` for `spindle invoke` and `spindle mcp`:
 
 <Code code={effectPromptSrc} lang="ts" title="agents/prompts/effect_v4_expert.ts" />
 

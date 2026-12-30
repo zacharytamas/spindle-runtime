@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs"
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
 import path from "node:path"
 
 const PACKAGE_NAME_RE = /^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+$/iu
@@ -13,17 +13,78 @@ export interface InstalledPackage {
   readonly packageJson: Record<string, unknown>
 }
 
-export const getTargetRepo = (): string => path.resolve(process.env.TARGET_REPO ?? process.cwd())
+export interface TargetRepoSource {
+  readonly arguments?: Readonly<Record<string, unknown>>
+}
+
+const readNonEmptyString = (value: unknown): string | null => {
+  if (typeof value !== "string") {
+    return null
+  }
+  const trimmed = value.trim()
+  return trimmed.length > 0 ? trimmed : null
+}
+
+export const isRelativePackageDir = (value: string): boolean => {
+  const trimmed = value.trim()
+  if (trimmed.length === 0 || path.isAbsolute(trimmed) || trimmed.includes("\0")) {
+    return false
+  }
+  return !trimmed.split(/[\\/]/u).includes("..")
+}
+
+export const getTargetRepo = (source?: TargetRepoSource): string => {
+  const workspace = readNonEmptyString(source?.arguments?.workspace)
+  if (workspace !== null) {
+    const root = path.resolve(workspace)
+    const rawConfig = source?.arguments?.config
+    const packageDir =
+      rawConfig !== null && typeof rawConfig === "object" && !Array.isArray(rawConfig) && "packageDir" in rawConfig
+        ? readNonEmptyString(rawConfig.packageDir)
+        : null
+    if (packageDir !== null) {
+      if (!isRelativePackageDir(packageDir)) {
+        throw new Error(`Invalid config.packageDir: ${packageDir}`)
+      }
+      const resolved = path.resolve(root, packageDir)
+      if (resolved !== root && !resolved.startsWith(`${root}${path.sep}`)) {
+        throw new Error(`config.packageDir escapes workspace: ${packageDir}`)
+      }
+      if (existsSync(root) && existsSync(resolved)) {
+        const realRoot = realpathSync(root)
+        const realResolved = realpathSync(resolved)
+        if (realResolved !== realRoot && !realResolved.startsWith(`${realRoot}${path.sep}`)) {
+          throw new Error(`config.packageDir escapes workspace: ${packageDir}`)
+        }
+      }
+      return resolved
+    }
+    return root
+  }
+
+  const envTarget = readNonEmptyString(process.env.TARGET_REPO)
+  if (envTarget !== null) {
+    return path.resolve(envTarget)
+  }
+
+  return process.cwd()
+}
 
 export const isValidPackageName = (packageName: string): boolean => PACKAGE_NAME_RE.test(packageName.trim())
 
-export const resolveInstalledPackage = (packageName: string): InstalledPackage | null => {
+export const resolveInstalledPackage = (
+  packageName: string,
+  targetRepo: string = getTargetRepo(),
+): InstalledPackage | null => {
   const normalized = packageName.trim()
   if (!isValidPackageName(normalized)) {
     return null
   }
+  if (!existsSync(targetRepo) || !statSync(targetRepo).isDirectory()) {
+    return null
+  }
   const segments = normalized.split("/")
-  let current = getTargetRepo()
+  let current = realpathSync(targetRepo)
 
   while (true) {
     const candidate = path.join(current, "node_modules", ...segments)
@@ -33,6 +94,9 @@ export const resolveInstalledPackage = (packageName: string): InstalledPackage |
       const packageJson = JSON.parse(readFileSync(pkgJsonPath, "utf8")) as Record<string, unknown>
       const version = typeof packageJson.version === "string" ? packageJson.version : "0.0.0"
       return { name: normalized, version, rootDir, packageJson }
+    }
+    if (existsSync(path.join(current, ".git"))) {
+      return null
     }
     const parent = path.dirname(current)
     if (parent === current) {

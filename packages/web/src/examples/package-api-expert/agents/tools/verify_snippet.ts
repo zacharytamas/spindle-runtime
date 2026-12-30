@@ -1,5 +1,6 @@
 import { defineTool } from "@standardagents/spec"
 import { z } from "zod"
+import { getTargetRepo } from "../../lib/package-fs.ts"
 import { typecheckSnippet } from "../../lib/typecheck.ts"
 
 export default defineTool({
@@ -8,7 +9,7 @@ export default defineTool({
     code: z.string().min(1).describe("Complete TypeScript snippet to compile with strict mode"),
   }),
   execute: async (state, { code }) => {
-    const check = typecheckSnippet(code)
+    const check = typecheckSnippet(code, getTargetRepo(state))
     if (!check.ok) {
       return {
         status: "error",

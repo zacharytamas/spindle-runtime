@@ -1,22 +1,37 @@
 import { spawnSync } from "node:child_process"
 import { randomBytes } from "node:crypto"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
 
+const USAGE = "Usage: node scripts/ask.mjs [--agent package_api_expert] [--workspace dir] [--script path] <question>"
+
 const args = process.argv.slice(2)
 let agentName = "package_api_expert"
 let scriptPath
+let workspaceArg
 const messageParts = []
+
+const readFlagValue = (flag, index) => {
+  const value = args[index + 1]
+  if (!value || value.trim().length === 0) {
+    console.error(`Missing value for ${flag}.\n${USAGE}`)
+    process.exit(1)
+  }
+  return value
+}
 
 for (let index = 0; index < args.length; index += 1) {
   const token = args[index]
-  if (token === "--agent" && args[index + 1]) {
-    agentName = args[index + 1]
+  if (token === "--agent") {
+    agentName = readFlagValue(token, index)
     index += 1
-  } else if (token === "--script" && args[index + 1]) {
-    scriptPath = path.resolve(args[index + 1])
+  } else if (token === "--workspace") {
+    workspaceArg = readFlagValue(token, index)
+    index += 1
+  } else if (token === "--script") {
+    scriptPath = path.resolve(readFlagValue(token, index))
     index += 1
   } else {
     messageParts.push(token)
@@ -25,12 +40,18 @@ for (let index = 0; index < args.length; index += 1) {
 
 const question = messageParts.join(" ").trim()
 if (question.length === 0) {
-  console.error("Usage: node scripts/ask.mjs [--agent package_api_expert] [--script path] <question>")
+  console.error(USAGE)
   process.exit(1)
 }
 
 const projectDir = path.resolve(import.meta.dirname, "..")
-const targetRepo = path.resolve(process.env.TARGET_REPO ?? process.cwd())
+const envTarget = process.env.TARGET_REPO?.trim()
+const rawTarget = workspaceArg ?? (envTarget && envTarget.length > 0 ? envTarget : process.cwd())
+const targetRepo = path.resolve(rawTarget)
+if (!existsSync(targetRepo) || !statSync(targetRepo).isDirectory()) {
+  console.error(`Target workspace directory does not exist: ${targetRepo}`)
+  process.exit(1)
+}
 const spindleBin = process.env.SPINDLE_BIN ?? "spindle"
 
 const workDir = mkdtempSync(path.join(tmpdir(), "spindle-api-ask-"))
